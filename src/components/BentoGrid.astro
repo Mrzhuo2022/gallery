@@ -1,0 +1,85 @@
+---
+import type { PhotoWithExif } from '../lib/photos';
+import { makeLayout, ratioOf } from '../lib/layout';
+import type { Layout, Placement } from '../lib/layout';
+import PhotoThumb from './PhotoThumb.astro';
+
+/**
+ * Home stitched masonry wall.
+ *
+ * Build-time skyline packing: every tile keeps the photo's original aspect
+ * ratio, then receives a stable pseudo-random column span within conservative
+ * min/max bounds. This creates a random-scaled masonry wall with no runtime JS,
+ * no stretching, and no cropping.
+ */
+interface Props {
+  photos: PhotoWithExif[];
+  eagerCount?: number;
+}
+const { photos, eagerCount = 1 } = Astro.props;
+
+const mobileLayout = makeLayout(photos, 2, 'mobile');
+const tabletLayout = makeLayout(photos, 4, 'tablet');
+const desktopLayout = makeLayout(photos, 6, 'desktop');
+
+function pct(n: number): string {
+  return `${(n * 100).toFixed(5)}%`;
+}
+
+function n(n: number): string {
+  return n.toFixed(5).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
+}
+
+function placementVars(prefix: 'm' | 't' | 'd', layout: Layout, p: PhotoWithExif): string[] {
+  const pl = layout.placements.get(p.entry.id)!;
+  return [
+    `--${prefix}-left:${pct(pl.x / layout.cols)}`,
+    `--${prefix}-top:${pct(pl.y / layout.height)}`,
+    `--${prefix}-width:${pct(pl.w / layout.cols)}`,
+    `--${prefix}-height:${pct(pl.h / layout.height)}`,
+  ];
+}
+
+function cssVars(p: PhotoWithExif): string {
+  return [
+    ...placementVars('m', mobileLayout, p),
+    ...placementVars('t', tabletLayout, p),
+    ...placementVars('d', desktopLayout, p),
+  ].join(';');
+}
+
+function wallVars(): string {
+  return [
+    `--m-aspect:${mobileLayout.cols} / ${n(mobileLayout.height)}`,
+    `--t-aspect:${tabletLayout.cols} / ${n(tabletLayout.height)}`,
+    `--d-aspect:${desktopLayout.cols} / ${n(desktopLayout.height)}`,
+  ].join(';');
+}
+
+function imageSizes(p: PhotoWithExif): string {
+  const m = mobileLayout.placements.get(p.entry.id)!;
+  const t = tabletLayout.placements.get(p.entry.id)!;
+  const d = desktopLayout.placements.get(p.entry.id)!;
+  const mobile = Math.ceil((m.w / mobileLayout.cols) * 100);
+  const tablet = Math.ceil((t.w / tabletLayout.cols) * 100);
+  const desktop = Math.ceil((d.w / desktopLayout.cols) * 100);
+  const desktopPx = Math.ceil((d.w / desktopLayout.cols) * 1280);
+  return `(max-width: 639px) ${mobile}vw, (max-width: 1023px) ${tablet}vw, (max-width: 1279px) ${desktop}vw, ${desktopPx}px`;
+}
+---
+
+<div class="bento-grid" style={wallVars()}>
+  {
+    photos.map((p, i) => (
+      <div class="bento-tile" style={cssVars(p)}>
+        <PhotoThumb
+          entry={p.entry}
+          exif={p.exif}
+          eager={i < eagerCount}
+          variant="bento"
+          sizes={imageSizes(p)}
+        />
+      </div>
+    ))
+  }
+</div>

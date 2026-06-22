@@ -1,0 +1,515 @@
+---
+import { Picture } from 'astro:assets';
+import type { PhotoWithExif } from '../lib/photos';
+import Icon from './Icons.astro';
+
+/**
+ * In-page lightbox. Rendered ONCE per gallery page (timeline / grid / series).
+ *
+ * Design: PHOTO-FIRST. The image fills the safe area (object-fit: contain, no
+ * crop). Overlays are deliberately sparse:
+ *   - A slim title chip pinned to the bottom-center of the image.
+ *   - A small info "ⓘ" button at the bottom-right; its EXIF panel is hidden by
+ *     default and revealed on hover (desktop) / focus (keyboard) / tap. This
+ *     keeps the viewer uncluttered while keeping the data one gesture away.
+ *   - Prev/next arrows flank the image; a close button sits top-right.
+ *
+ * Behaviour (unchanged by the refactor):
+ *   - A click on any `a[data-lb-open]` is intercepted (delegated listener) and
+ *     opens the lightbox on the SAME page (no navigation).
+ *   - Open/close morph the thumbnail <-> big image via single-document View
+ *     Transitions (`document.startViewTransition`, shared name `lb-image`).
+ *   - ← / → swap the active photo in place (quick fade). Esc / ✕ / backdrop /
+ *     browser-back close. URL is hash-linked to `#[slug]`.
+ *
+ * All slides (1600px <picture> + EXIF) are pre-rendered hidden so astro:assets
+ * generates AVIF/WebP/JPEG at build time — no client-side srcset building. The
+ * EXIF <dl> is always in the DOM (per slide) but visually hidden until the
+ * info button is hovered/focused; this needs ZERO extra JS and keeps the
+ * existing slide order / controller untouched.
+ */
+interface Props {
+  /** Photos shown on this page, in visual order (defines prev/next order). */
+  photos: PhotoWithExif[];
+}
+const { photos } = Astro.props;
+
+function buildParams(p: PhotoWithExif) {
+  const exif = p.exif;
+  const location = p.entry.data.location ?? null;
+  const params: { label: string; value: string }[] = [];
+  if (exif?.aperture) params.push({ label: 'Aperture', value: exif.aperture });
+  if (exif?.shutter) params.push({ label: 'Shutter', value: exif.shutter });
+  if (exif?.iso != null) params.push({ label: 'ISO', value: String(exif.iso) });
+  if (exif?.focal) params.push({ label: 'Focal', value: exif.focal });
+  if (exif?.camera) params.push({ label: 'Camera', value: exif.camera });
+  if (exif?.lens) params.push({ label: 'Lens', value: exif.lens });
+  if (p.dateLabel) params.push({ label: 'Captured', value: p.dateLabel });
+  if (location) params.push({ label: 'Location', value: location });
+  return params;
+}
+---
+
+<div id="lb" class="lb" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-label="Photo viewer">
+  <div class="lb-backdrop" data-lb-close></div>
+
+  <div class="lb-stage">
+    <button class="lb-nav lb-prev" type="button" data-lb-prev aria-label="Previous photo">‹</button>
+    <button class="lb-nav lb-next" type="button" data-lb-next aria-label="Next photo">›</button>
+
+    {
+      photos.map((p) => {
+        const params = buildParams(p);
+        return (
+          <figure class="lb-slide" data-lb-slide={p.entry.id} hidden>
+            <Picture
+              src={p.entry.data.image}
+              alt={p.entry.data.alt ?? p.entry.data.title}
+              widths={[800, 1280, 1600, 2000]}
+              sizes="(min-width: 1024px) 100vw, 100vw"
+              formats={['avif', 'webp']}
+              fallbackFormat="jpeg"
+              quality={82}
+              class="lb-image"
+            />
+
+            {/* Slim title chip — always visible, minimal. */}
+            <figcaption class="lb-title-chip">{p.entry.data.title}</figcaption>
+
+            {/* EXIF: hidden by default, revealed on hover/focus of the info
+                button. The whole control group is per-slide so slide order
+                (and the existing controller) is unaffected. */}
+            {params.length > 0 && (
+              <div class="lb-info-group">
+                <button
+                  type="button"
+                  class="lb-info-btn"
+                  aria-label="Show photo details"
+                  tabindex={-1}
+                >
+                  <Icon name="info" />
+                </button>
+                <dl class="lb-exif-panel">
+                  {params.map((pp) => (
+                    <div class="lb-exif-row">
+                      <dt>{pp.label}</dt>
+                      <dd>{pp.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
+          </figure>
+        );
+      })
+    }
+
+    <button class="lb-fs" type="button" data-lb-fullscreen aria-label="Toggle fullscreen">
+      <Icon name="expand" />
+    </button>
+
+    <button class="lb-x" type="button" data-lb-close aria-label="Close">✕</button>
+    <div class="lb-index" aria-live="polite"></div>
+    <div class="lb-loader" hidden aria-hidden="true"><div class="lb-spinner"></div></div>
+  </div>
+</div>
+
+<script>
+  // ---- Lightbox controller (initialised once; survives Astro SPA swaps via
+  // delegation + fresh DOM queries each call) ----
+  type AnyWin = Window & { __lbInit?: boolean };
+  const win = window as AnyWin;
+  if (!win.__lbInit) {
+    win.__lbInit = true;
+
+    const VT_NAME = 'lb-image';
+    const prefersReduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const supportsVT = () => typeof (document as Document).startViewTransition === 'function';
+
+    const lb = () => document.getElementById('lb');
+    const slides = () => Array.from(document.querySelectorAll<HTMLElement>('[data-lb-slide]'));
+    const order = () => slides().map((s) => s.dataset.lbSlide!);
+    const slideEl = (slug: string) => lb()?.querySelector<HTMLElement>(`[data-lb-slide="${slug}"]`);
+    const slideImg = (slug: string) => slideEl(slug)?.querySelector<HTMLImageElement>('img.lb-image');
+    const thumbImg = (slug: string) => {
+      const link = document.querySelector(`a[data-lb-open="${slug}"]`);
+      return link?.closest('.photo-thumb')?.querySelector('img') ?? null;
+    };
+
+    let current: string | null = null;
+    // The element that triggered the open, so focus can be restored on close.
+    let lastTrigger: HTMLElement | null = null;
+
+    /** All focusable controls inside the lightbox, in DOM order. */
+    const focusables = () => {
+      const box = lb();
+      if (!box) return [] as HTMLElement[];
+      return Array.from(
+        box.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => !el.hasAttribute('hidden') && el.offsetParent !== null);
+    };
+
+    function showSlide(slug: string) {
+      slides().forEach((s) => {
+        const active = s.dataset.lbSlide === slug;
+        s.hidden = !active;
+        // Reset any tap-toggled info panel so each photo starts uncluttered.
+        if (!active) s.querySelector('.lb-info-group')?.classList.remove('lb-info-open');
+      });
+    }
+
+    /** Force the big image to fetch + decode, resolve when ready (or timeout). */
+    function ensureLoaded(slug: string): Promise<void> {
+      return new Promise((resolve) => {
+        const img = slideImg(slug);
+        if (!img) return resolve();
+        img.loading = 'eager';
+        img.decoding = 'async';
+        if (img.complete && img.naturalWidth > 0) return resolve();
+        const done = () => resolve();
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+        setTimeout(done, 4000);
+      });
+    }
+
+    function warmNeighbors(slug: string) {
+      const list = order();
+      const i = list.indexOf(slug);
+      [list[i - 1], list[i + 1]].forEach((s) => {
+        if (!s) return;
+        const img = slideImg(s);
+        if (img) img.loading = 'eager';
+      });
+    }
+
+    function updateIndex(slug: string) {
+      const list = order();
+      const i = list.indexOf(slug);
+      const box = lb();
+      const idxEl = box?.querySelector('.lb-index');
+      if (idxEl) {
+        idxEl.textContent = `${i + 1} / ${list.length}`;
+      }
+    }
+
+    function openUI(slug: string) {
+      current = slug;
+      showSlide(slug);
+      updateIndex(slug);
+      const box = lb()!;
+      box.hidden = false;
+      box.setAttribute('aria-hidden', 'false');
+      document.body.style.overflow = 'hidden';
+      warmNeighbors(slug);
+      // Move focus into the lightbox (close button) and trap it there.
+      requestAnimationFrame(() => {
+        focusables()[0]?.focus();
+      });
+      // Start UI auto-hide timer if already in FS (unlikely on open, but for safety)
+      resetUITimer();
+    }
+
+    function closeUI() {
+      current = null;
+      const box = lb()!;
+      box.hidden = true;
+      box.setAttribute('aria-hidden', 'true');
+      box.classList.remove('lb--hide-ui');
+      if (uiTimer) clearTimeout(uiTimer);
+      document.body.style.overflow = '';
+      // Leave fullscreen if the user entered it for this view.
+      exitFullscreen();
+      // Clear any stray VT names so the next open starts clean.
+      lb()
+        ?.querySelectorAll('img.lb-image')
+        .forEach((i) => ((i as HTMLImageElement).style.viewTransitionName = ''));
+      // Return focus to the thumbnail that opened the lightbox.
+      lastTrigger?.focus?.();
+      lastTrigger = null;
+    }
+
+    // --- UI Auto-hide logic ---
+    let uiTimer: number | undefined;
+    function resetUITimer() {
+      const box = lb();
+      if (!box) return;
+      
+      box.classList.remove('lb--hide-ui');
+      if (uiTimer) clearTimeout(uiTimer);
+      
+      // Only auto-hide when in fullscreen
+      if (document.fullscreenElement === box) {
+        uiTimer = setTimeout(() => {
+          box.classList.add('lb--hide-ui');
+        }, 2500) as unknown as number;
+      }
+    }
+
+    /** Open from a thumbnail click: morph thumbnail -> big image. */
+    async function open(slug: string, thumb: HTMLImageElement | null) {
+      lastTrigger = (document.activeElement as HTMLElement) ?? null;
+      history.pushState({ ...history.state, lb: slug }, '', `#${slug}`);
+
+      const loader = lb()?.querySelector('.lb-loader');
+      const img = slideImg(slug);
+      if (img && !(img.complete && img.naturalWidth > 0)) {
+        loader?.removeAttribute('hidden');
+      }
+
+      await ensureLoaded(slug);
+      loader?.setAttribute('hidden', 'true');
+
+      const useVT = supportsVT() && !prefersReduce() && !!thumb;
+      if (useVT) thumb.style.viewTransitionName = VT_NAME;
+
+      const run = () => {
+        openUI(slug);
+        if (useVT) {
+          const img = slideImg(slug);
+          if (img) img.style.viewTransitionName = VT_NAME;
+        }
+      };
+
+      if (useVT) {
+        const t = (document as Document).startViewTransition(run);
+        try {
+          await t.finished;
+        } catch {
+          /* aborted */
+        }
+        thumb!.style.viewTransitionName = '';
+      } else {
+        run();
+      }
+    }
+
+    /** Close: morph big image -> thumbnail (triggered via history.back). */
+    async function closeMorph() {
+      const slug = current;
+      const useVT = supportsVT() && !prefersReduce();
+      const thumb = slug ? thumbImg(slug) : null;
+
+      const run = () => {
+        closeUI();
+        if (useVT && thumb) thumb.style.viewTransitionName = VT_NAME;
+      };
+
+      if (useVT && thumb) {
+        const t = (document as Document).startViewTransition(run);
+        try {
+          await t.finished;
+        } catch {
+          /* aborted */
+        }
+        thumb.style.viewTransitionName = '';
+      } else {
+        run();
+      }
+    }
+
+    /** Switch photo in place (prev/next): quick fade, no position morph. */
+    async function navigateUI(slug: string) {
+      const loader = lb()?.querySelector('.lb-loader');
+      const img = slideImg(slug);
+      if (img && !(img.complete && img.naturalWidth > 0)) {
+        loader?.removeAttribute('hidden');
+      }
+
+      await ensureLoaded(slug);
+      loader?.setAttribute('hidden', 'true');
+
+      current = slug;
+      showSlide(slug);
+      updateIndex(slug);
+      warmNeighbors(slug);
+      const sl = slideEl(slug);
+      if (sl) {
+        sl.classList.add('lb-fade');
+        setTimeout(() => sl.classList.remove('lb-fade'), 320);
+      }
+    }
+
+    function step(dir: 1 | -1) {
+      if (!current) return;
+      const list = order();
+      const i = list.indexOf(current);
+      const next = list[i + dir];
+      if (!next) return;
+      // replaceState (NOT pushState): navigating prev/next must NOT grow the
+      // history stack. Otherwise closing the lightbox would only step back one
+      // photo (not to the gallery), forcing the user to press Close once per
+      // photo they flipped through. With replaceState the stack stays at
+      //   [gallery, #<current>]
+      // so a single history.back() in close() always returns to the gallery.
+      history.replaceState({ ...history.state, lb: next }, '', `#${next}`);
+      navigateUI(next);
+    }
+
+    function close() {
+      // closing always goes through history so the URL reverts on the same page
+      history.back();
+    }
+
+    /** Toggle the lightbox root into/out of the browser Fullscreen API. */
+    function toggleFullscreen() {
+      const box = lb();
+      if (!box) return;
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void>;
+      };
+      const el = box as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      const isFs =
+        document.fullscreenElement || doc.webkitFullscreenElement || null;
+      if (isFs) {
+        (document.exitFullscreen?.bind(document) || doc.webkitExitFullscreen?.bind(document))?.();
+      } else {
+        (el.requestFullscreen?.bind(el) || el.webkitRequestFullscreen?.bind(el))?.();
+      }
+    }
+
+    /** Exit fullscreen (if active) — called on lightbox close. */
+    function exitFullscreen() {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void>;
+      };
+      const isFs =
+        document.fullscreenElement || doc.webkitFullscreenElement || null;
+      if (isFs) {
+        (document.exitFullscreen?.bind(document) || doc.webkitExitFullscreen?.bind(document))?.();
+      }
+    }
+
+    // --- events (attached once; delegation survives SPA re-renders) ---
+    // IMPORTANT: capture-phase + stopImmediatePropagation so we intercept the
+    // thumbnail click BEFORE Astro's ClientRouter (which also listens on the
+    // document, capture-phase) can turn it into a SPA navigation.
+    document.addEventListener(
+      'click',
+      (e) => {
+        const link = (e.target as HTMLElement).closest('a[data-lb-open]') as HTMLAnchorElement | null;
+        if (!link) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const slug = link.getAttribute('data-lb-open')!;
+        const thumb = link.closest('.photo-thumb')?.querySelector('img') ?? null;
+        open(slug, thumb);
+      },
+      true,
+    );
+
+    document.addEventListener(
+      'click',
+      (e) => {
+        const closeEl = (e.target as HTMLElement).closest('[data-lb-close]');
+        if (closeEl) {
+          e.preventDefault();
+          if (current) close();
+          return;
+        }
+        const navPrev = (e.target as HTMLElement).closest('[data-lb-prev]');
+        const navNext = (e.target as HTMLElement).closest('[data-lb-next]');
+        if (navPrev || navNext) {
+          e.preventDefault();
+          step(navPrev ? -1 : 1);
+          return;
+        }
+        // Info button (touch-friendly toggle). On desktop CSS :hover already
+        // reveals the panel; here we toggle a class so tap works on touch
+        // devices (which have no hover). Only the active slide's group toggles.
+        const infoBtn = (e.target as HTMLElement).closest('.lb-info-btn');
+        if (infoBtn) {
+          e.preventDefault();
+          const group = infoBtn.closest('.lb-info-group');
+          group?.classList.toggle('lb-info-open');
+          return;
+        }
+        // Fullscreen toggle (Fullscreen API on the lightbox root). Falls back
+        // gracefully where unsupported — the button is a no-op in that case.
+        const fsBtn = (e.target as HTMLElement).closest('[data-lb-fullscreen]');
+        if (fsBtn) {
+          e.preventDefault();
+          toggleFullscreen();
+        }
+      },
+      true,
+    );
+
+    document.addEventListener('keydown', (e) => {
+      if (!current) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        step(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        step(1);
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        toggleFullscreen();
+      } else if (e.key === 'Tab') {
+        // Focus trap: keep Tab cycling inside the lightbox controls.
+        const items = focusables();
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (active === first || !items.includes(active!)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (active === last || !items.includes(active!)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+    });
+
+    window.addEventListener('popstate', () => {
+      const state = history.state as { lb?: string } | null;
+      const lbSlug = state?.lb;
+      if (lbSlug && lbSlug !== current) {
+        navigateUI(lbSlug); // forward/back into a photo state
+      } else if (!lbSlug && current) {
+        closeMorph(); // back to the gallery -> close
+      }
+    });
+
+    // Handle UI visibility and gestures
+    let touchStartX = 0;
+    let touchStartY = 0;
+
+    document.addEventListener('mousemove', resetUITimer);
+    document.addEventListener('keydown', resetUITimer);
+    document.addEventListener('fullscreenchange', resetUITimer);
+
+    document.addEventListener('touchstart', (e) => {
+      resetUITimer();
+      if (!current) return;
+      touchStartX = e.changedTouches[0].screenX;
+      touchStartY = e.changedTouches[0].screenY;
+    }, { passive: true });
+
+    document.addEventListener('touchend', (e) => {
+      if (!current) return;
+      const diffX = e.changedTouches[0].screenX - touchStartX;
+      const diffY = e.changedTouches[0].screenY - touchStartY;
+      const threshold = 50;
+      // swipe only if horizontal movement is greater than vertical (prevents swipe when scrolling EXIF)
+      if (Math.abs(diffX) > threshold && Math.abs(diffX) > Math.abs(diffY)) {
+        step(diffX > 0 ? -1 : 1);
+      }
+    }, { passive: true });
+  }
+</script>

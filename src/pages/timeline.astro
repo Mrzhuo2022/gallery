@@ -1,0 +1,36 @@
+---
+import { getPhotosWithExif, groupByYearDesc } from '../lib/photos';
+import { buildAvifPreload } from '../lib/preload';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import TimelineGallery from '../components/TimelineGallery.astro';
+import Lightbox from '../components/Lightbox.astro';
+
+// Timeline view: photos grouped into year sections, gapless multi-column wall
+// per section. (The home page is now the Bento mosaic; this is the time-based
+// browse view, kept reachable from the nav.)
+const photos = await getPhotosWithExif();
+const groups = groupByYearDesc(photos);
+
+// Preload only the single LCP image (the newest photo). Preloading more at
+// once competes with LCP for bandwidth and slows the largest contentful paint.
+const flat = groups.flatMap((g) => g.photos);
+const preload = flat[0] ? [await buildAvifPreload(flat[0].entry.data.image)] : [];
+---
+
+<BaseLayout
+  title="Gallery — Timeline"
+  description="All photographs, grouped by capture date."
+  preload={preload}
+>
+  <SiteHeader />
+
+  <main class="mx-auto max-w-7xl pb-24">
+    <TimelineGallery groups={groups} eagerCount={1} />
+  </main>
+
+  <Lightbox photos={flat} />
+
+  <SiteFooter />
+</BaseLayout>

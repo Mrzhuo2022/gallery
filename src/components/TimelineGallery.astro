@@ -1,0 +1,74 @@
+---
+import type { YearGroup } from '../lib/photos';
+import { seriesSlug } from '../lib/photos';
+import PhotoThumb from './PhotoThumb.astro';
+
+/**
+ * Standard grid for timeline.
+ */
+interface Props {
+  groups: YearGroup[];
+  eagerCount?: number;
+}
+const { groups, eagerCount = 3 } = Astro.props;
+let counter = 0;
+
+function seriesIn(group: YearGroup): string[] {
+  const seen = new Set<string>();
+  for (const p of group.photos) {
+    const s = p.entry.data.series;
+    if (s) seen.add(s);
+  }
+  return [...seen];
+}
+---
+
+{
+  groups.map((g) => {
+    const seriesList = seriesIn(g);
+
+    return (
+      <section class="wall-section pt-10 first:pt-8">
+        <header class="mx-auto mb-4 flex max-w-7xl flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-border px-4 pb-3">
+          <h2 class="text-3xl font-medium tracking-tight tabular-nums text-ink sm:text-5xl">
+            {g.year}
+          </h2>
+          {seriesList.length > 0 && (
+            <span class="inline-flex flex-wrap items-baseline gap-x-2 text-xs text-text-faint">
+              {seriesList.map((s, i) => (
+                <>
+                  {i > 0 && <span class="text-text-faint/60">·</span>}
+                  <a
+                    href={`/series/${seriesSlug(s)}/`}
+                    class="transition hover:text-ink"
+                  >
+                    {s}
+                  </a>
+                </>
+              ))}
+            </span>
+          )}
+        </header>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {g.photos.map((p) => {
+            const idx = counter++;
+            const eager = idx < eagerCount;
+
+            return (
+              <div class="aspect-square">
+                <PhotoThumb
+                  entry={p.entry}
+                  exif={p.exif}
+                  eager={eager}
+                  variant="wall"
+                  sizes="(max-width: 639px) 50vw, (max-width: 767px) 33vw, (max-width: 1023px) 25vw, (max-width: 1279px) 20vw, 16vw"
+                />
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  })
+}

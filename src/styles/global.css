@@ -1,0 +1,793 @@
+@import "tailwindcss";
+/* Self-hosted Inter (variable, weight axis) — no external requests. */
+@import "@fontsource-variable/inter/wght.css";
+
+/* ------------------------------------------------------------------ *
+ * Theme architecture
+ *
+ * Two color families, kept STRICTLY separate so the light theme never
+ * makes photo captions unreadable:
+ *
+ *   1. THEME tokens (--canvas / --surface-* / --text* / --border) — swap
+ *      between light & dark. These describe the PAGE chrome.
+ *   2. Photo-overlay colors (.thumb-shade gradient, white captions, dark
+ *      badges on thumbnails) — NEVER swap. They are "part of the photo"
+ *      and exist only to keep white text legible over any image. They live
+ *      below, in the component sections, with fixed hex values.
+ *
+ * Tailwind v4 note: @theme maps semantic tokens to utility classes
+ * (bg-canvas, text-ink, border-border, ...). It references var() so the
+ * generated classes resolve at runtime to whatever :root/[data-theme]
+ * currently holds — i.e. the classes are theme-aware, not frozen.
+ * ------------------------------------------------------------------ */
+@theme {
+    /* Semantic surface + ink — resolved via :root / [data-theme] below. */
+    --color-canvas: var(--canvas);
+    --color-surface-1: var(--surface-1);
+    --color-surface-2: var(--surface-2);
+    --color-surface-3: var(--surface-3);
+    --color-ink: var(--ink);
+    --color-text-strong: var(--text-strong);
+    --color-text: var(--text);
+    --color-text-muted: var(--text-muted);
+    --color-text-faint: var(--text-faint);
+    --color-border: var(--border);
+    --color-border-strong: var(--border-strong);
+
+    /* Accent — coral, used for the theme toggle + emphasis (not theme-bound). */
+    --color-accent: var(--accent);
+
+    /* Clay saturated palette — accent dots only, never large surfaces. */
+    --color-brand-pink: var(--brand-pink);
+    --color-brand-teal: var(--brand-teal);
+    --color-brand-peach: var(--brand-peach);
+    --color-brand-ochre: var(--brand-ochre);
+
+    /* Radius scale (Clay: generous rounding to match rounded display type). */
+    --radius-card: 1rem; /* 16px — content / photo cards */
+    --radius-feature: 1.5rem; /* 24px — feature cards (not used much here) */
+
+    --font-sans:
+        "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+        Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* ------------------------------------------------------------------ *
+ * Light theme (default) — Clay cream canvas.
+ * ------------------------------------------------------------------ */
+:root {
+    color-scheme: light;
+    /* Page floor + surfaces */
+    --canvas: #fffaf0; /* Clay canvas — warm cream-tinted white */
+    --surface-1: #faf5e8; /* footer / soft bands */
+    --surface-2: #f5f0e0; /* content cards (detail page params) */
+    --surface-3: #ffffff; /* elevated surfaces (header, popover) */
+    /* Ink + text ramp */
+    --ink: #0a0a0a; /* headlines, primary CTAs */
+    --text-strong: #1a1a1a;
+    --text: #3a3a3a;
+    --text-muted: #6a6a6a;
+    --text-faint: #9a9a9a;
+    /* Borders */
+    --border: #e5e5e5; /* 1px hairline on cards + inputs */
+    --border-strong: #0a0a0a; /* focused input border */
+    /* Accent (shared, but defined here so :root always has a value) */
+    --accent: #ff6b5a;
+    --brand-pink: #ff4d8b;
+    --brand-teal: #1a3a3a;
+    --brand-peach: #ffb084;
+    --brand-ochre: #e8b94a;
+
+    /* Scrollbar + selection (light) */
+    --scrollbar-thumb: #d4cdbd;
+    --selection: rgba(255, 107, 90, 0.22);
+    /* Body ambient glow (light) — barely-there warm halos */
+    --glow-1: rgba(255, 176, 132, 0.1); /* peach, top-right */
+    --glow-2: rgba(232, 185, 74, 0.07); /* ochre, bottom-left */
+}
+
+/* ------------------------------------------------------------------ *
+ * Dark theme — warm near-black (NOT cool blue-black). Keeps Clay warmth.
+ * ------------------------------------------------------------------ */
+[data-theme="dark"] {
+    color-scheme: dark;
+    --canvas: #1a1714;
+    --surface-1: #221e1a;
+    --surface-2: #2a2520;
+    --surface-3: #322c26;
+    --ink: #faf6ee;
+    --text-strong: #f5f0e8;
+    --text: #cfc8bd;
+    --text-muted: #9a9388;
+    --text-faint: #6e685f;
+    --border: #3a342d;
+    --border-strong: #faf6ee;
+
+    --scrollbar-thumb: #3a342d;
+    --selection: rgba(255, 107, 90, 0.3);
+    --glow-1: rgba(255, 176, 132, 0.05);
+    --glow-2: rgba(232, 185, 74, 0.04);
+}
+
+/* ------------------------------------------------------------------ *
+ * Base layer
+ * ------------------------------------------------------------------ */
+html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    background-color: var(--canvas);
+    color: var(--text);
+    background-image:
+        radial-gradient(
+            60rem 60rem at 85% -10%,
+            var(--glow-1),
+            transparent 60%
+        ),
+        radial-gradient(50rem 50rem at 0% 110%, var(--glow-2), transparent 60%);
+    background-attachment: fixed;
+}
+
+/* Display headlines: Inter 500 + negative tracking echoes Clay's rounded
+   display face (Plain Black is private; Inter@500 + tight tracking is the
+   documented substitute). */
+h1,
+h2,
+h3 {
+    font-weight: 500;
+    letter-spacing: -0.02em;
+}
+
+::selection {
+    background: var(--selection);
+}
+
+/* Slim scrollbars (theme-aware) */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+*::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+}
+
+/* ------------------------------------------------------------------ *
+ * View Transitions: keep the morphed image crisp while animating,
+ * and add a subtle fade for the rest of the page (light·box feel).
+ * ------------------------------------------------------------------ */
+@media (prefers-reduced-motion: no-preference) {
+    ::view-transition-group(*) {
+        animation-duration: 0.4s;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+    ::view-transition-group(*) {
+        animation: none !important;
+    }
+    .wall-tile {
+        opacity: 1 !important;
+        transform: none !important;
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * Wall cascade entrance (timeline). A one-time, load-time staggered
+ * fade-up — NOT scroll-driven, so it doesn't fight CSS-column reflow
+ * when lazy images decode. Gated to html.js + no-reduced-motion;
+ * `both` fill-mode guarantees tiles resolve fully visible even if the
+ * animation is interrupted. First 12 tiles stagger, the rest appear.
+ * ------------------------------------------------------------------ */
+@supports (animation: reveal-in 1s) {
+    html.js .wall-tile {
+        animation: wall-in 0.6s ease-out both;
+        will-change: opacity, transform;
+    }
+    html.js .wall-tile:nth-child(1) {
+        animation-delay: 0ms;
+    }
+    html.js .wall-tile:nth-child(2) {
+        animation-delay: 60ms;
+    }
+    html.js .wall-tile:nth-child(3) {
+        animation-delay: 120ms;
+    }
+    html.js .wall-tile:nth-child(4) {
+        animation-delay: 180ms;
+    }
+    html.js .wall-tile:nth-child(5) {
+        animation-delay: 220ms;
+    }
+    html.js .wall-tile:nth-child(6) {
+        animation-delay: 260ms;
+    }
+    html.js .wall-tile:nth-child(7) {
+        animation-delay: 300ms;
+    }
+    html.js .wall-tile:nth-child(8) {
+        animation-delay: 340ms;
+    }
+    html.js .wall-tile:nth-child(n + 9) {
+        animation-delay: 380ms;
+    }
+}
+@keyframes wall-in {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * Photo thumb — persistent legibility gradient (always on, so the
+ * always-visible title reads at rest). FIXED COLOR: this is a photo
+ * overlay, NOT page chrome — it must stay dark in BOTH themes so white
+ * captions remain readable. Lives in global.css because scoped component
+ * styles can be dropped from the head when a component is rendered inside
+ * a loop under static builds.
+ * ------------------------------------------------------------------ */
+.photo-thumb .thumb-shade {
+    background: linear-gradient(
+        to top,
+        rgba(8, 8, 10, 0.55) 0%,
+        rgba(8, 8, 10, 0.12) 28%,
+        rgba(8, 8, 10, 0) 52%
+    );
+}
+
+/* ------------------------------------------------------------------ *
+ * Theme toggle icon visibility — driven by <html data-theme>. Shows the
+ * icon of the theme you'll switch TO (moon when light, sun when dark).
+ * Global so it survives SPA swaps. Kept here (not a scoped <style>) for
+ * the same reason as .thumb-shade above.
+ * ------------------------------------------------------------------ */
+.theme-toggle .theme-icon {
+    display: none;
+}
+/* Light (default / no data-theme yet) -> show moon. */
+html:not([data-theme="dark"]) .theme-toggle .theme-icon-moon {
+    display: inline-flex;
+}
+/* Dark -> show sun. */
+[data-theme="dark"] .theme-toggle .theme-icon-sun {
+    display: inline-flex;
+}
+
+/* ------------------------------------------------------------------ *
+ * Bento stitched masonry wall (home page)
+ *
+ * Build-time skyline packing places absolutely-positioned tiles by percentage.
+ * Each tile's box uses the photo's original aspect ratio, then scales the whole
+ * image by a stable pseudo-random column span. No crop, no stretch, zero gap.
+ *
+ * Scale limits:
+ *   - mobile: 2 columns; portrait photos stay 1 column, wider photos may span 2.
+ *   - tablet: 4 columns; max random span 3 for wide photos.
+ *   - desktop: 6 columns; max random span 3, with container capped at 80rem.
+ * ------------------------------------------------------------------ */
+.bento-grid {
+    position: relative;
+    width: 100%;
+    max-width: 80rem;
+    margin-inline: auto;
+    aspect-ratio: var(--m-aspect);
+}
+.bento-tile {
+    position: absolute;
+    left: var(--m-left);
+    top: var(--m-top);
+    width: var(--m-width);
+    height: var(--m-height);
+    overflow: hidden;
+}
+.bento-tile picture,
+.bento-tile img {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.bento-tile img {
+    object-fit: contain;
+}
+@media (min-width: 640px) {
+    .bento-grid {
+        aspect-ratio: var(--t-aspect);
+    }
+    .bento-tile {
+        left: var(--t-left);
+        top: var(--t-top);
+        width: var(--t-width);
+        height: var(--t-height);
+    }
+}
+@media (min-width: 1024px) {
+    .bento-grid {
+        aspect-ratio: var(--d-aspect);
+    }
+    .bento-tile {
+        left: var(--d-left);
+        top: var(--d-top);
+        width: var(--d-width);
+        height: var(--d-height);
+    }
+}
+/*
+ * Bento tiles keep the mosaic clean at rest: no persistent legibility shade
+ * and no always-on caption (those belong to wall/card thumbs). They fade in
+ * on hover together with the deeper gradient + EXIF chips in PhotoThumb.
+ */
+.bento-tile .bento-shade {
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+.bento-tile .bento-caption {
+    opacity: 0;
+    transform: translateY(4px);
+    transition:
+        opacity 0.3s ease,
+        transform 0.3s ease;
+}
+.bento-tile:hover .bento-shade,
+.photo-thumb:focus-within .bento-shade {
+    opacity: 1;
+}
+.bento-tile:hover .bento-caption,
+.photo-thumb:focus-within .bento-caption {
+    opacity: 1;
+    transform: translateY(0);
+}
+/* Reduced motion: the only bento animation is the hover zoom on the photo;
+   nothing else to disable here (entrances stay off for instant fill). */
+
+/* ------------------------------------------------------------------ *
+ * In-page lightbox
+ *
+ * The lightbox is a "dark room" for viewing photos — it stays dark in
+ * BOTH themes by design (like Clay's occasional surface-dark cards).
+ * Overlay text (title, EXIF) stays white/neutral.
+ * ------------------------------------------------------------------ */
+.lb {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+}
+.lb[hidden] {
+    display: none;
+}
+
+/* UI Auto-hide: triggered via JS class when in fullscreen + inactive. */
+.lb--hide-ui .lb-nav,
+.lb--hide-ui .lb-x,
+.lb--hide-ui .lb-fs,
+.lb--hide-ui .lb-index,
+.lb--hide-ui .lb-title-chip,
+.lb--hide-ui .lb-info-group {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.lb-backdrop {
+    position: absolute;
+    inset: 0;
+    /* Warm-tinted dark, not pure neutral black. */
+    background: rgba(20, 16, 12, 0.92);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+
+/*
+ * Stage + slide layout.
+ *
+ * The image is the hero: it fills the viewport's image-safe area with
+ * object-fit: contain so the FULL frame is always visible (no crop) at every
+ * aspect ratio and screen size.
+ *
+ * `--lb-img-safe` controls only image breathing room. `--lb-ui-safe` controls
+ * floating buttons/chips. They are separate so fullscreen can push the image to
+ * the viewport edges while keeping controls comfortably tappable.
+ */
+.lb-stage {
+    position: relative;
+    height: 100%;
+    --lb-img-safe: clamp(0.75rem, 3vw, 2.25rem);
+    --lb-ui-safe: clamp(0.4rem, 1.5vw, 1.25rem);
+}
+.lb-slide {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    /* Center the image; contain shows the WHOLE photo at its real aspect ratio
+     (never stretched, never cropped). Black bars appear on the overflow axis
+     — that is the intended trade for seeing the full frame. */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--lb-img-safe);
+}
+.lb-slide[hidden] {
+    display: none;
+}
+.lb-slide picture {
+    display: block;
+    /* Constrain the wrapper by the viewport too, so the <img>'s max-*:% has a
+     sized parent; otherwise a tall portrait pushes the picture taller than
+     the viewport. */
+    max-width: calc(100vw - 2 * var(--lb-img-safe));
+    max-height: calc(100vh - 2 * var(--lb-img-safe));
+    line-height: 0;
+}
+.lb-slide img.lb-image {
+    /* CONTAIN: the photo is shown in FULL at its natural aspect ratio. It scales
+     to fit ENTIRELY within the safe area (no crop), filling whichever axis
+     matches — a tall photo fills the height with side letterbox; a wide photo
+     fills the width with top/bottom letterbox. Never stretched, never zoomed.
+
+     CRITICAL: constrain by the VIEWPORT (vh/vw), not by % of a flex parent —
+     a flex item's % height can be defeated by its content's intrinsic size, so
+     a 2275px-tall portrait would overflow instead of fitting. The calc() caps
+     pin both axes to the safe area regardless of the photo's pixel size. */
+    display: block;
+    max-width: calc(100vw - 2 * var(--lb-img-safe));
+    max-height: calc(100vh - 2 * var(--lb-img-safe));
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border-radius: 0.5rem;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+    position: relative;
+    z-index: 1;
+}
+
+/* Title chip: slim, translucent, bottom-center, lowered into the bottom UI
+   gutter. Pointer-events none so it never blocks backdrop close. */
+.lb-index {
+    position: absolute;
+    top: var(--lb-ui-safe);
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    color: rgba(255, 255, 255, 0.7);
+    background: rgba(20, 16, 12, 0.4);
+    padding: 0.2rem 0.6rem;
+    border-radius: 99px;
+    backdrop-filter: blur(4px);
+    pointer-events: none;
+    z-index: 50;
+    transition: opacity 0.3s;
+}
+
+.lb-loader {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+    pointer-events: none;
+}
+
+.lb-spinner {
+    width: 1.5rem;
+    height: 1.5rem;
+    border: 2px solid rgba(255, 255, 255, 0.1);
+    border-top-color: rgba(255, 255, 255, 0.6);
+    border-radius: 50%;
+    animation: lb-spin 0.8s linear infinite;
+}
+
+@keyframes lb-spin {
+    to { transform: rotate(360deg); }
+}
+
+.lb-title-chip {
+    position: absolute;
+    left: 50%;
+    bottom: max(0.2rem, calc(var(--lb-ui-safe) * 0.3));
+    transform: translateX(-50%);
+    z-index: 3;
+    max-width: min(90%, 36rem);
+    padding: 0.3rem 0.75rem;
+    font-size: 0.8rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+    color: #f5f0e8;
+    text-align: center;
+    background: rgba(10, 10, 10, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 9999px;
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/*
+ * EXIF info group (bottom-right). Hidden by default; revealed on hover
+ * (desktop), focus-within (keyboard), or a `.lb-info-open` class toggled by
+ * tap on touch devices. Keeps the viewer uncluttered by default.
+ */
+.lb-info-group {
+    position: absolute;
+    right: var(--lb-ui-safe);
+    bottom: var(--lb-ui-safe);
+    z-index: 4;
+}
+.lb-info-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    margin-left: auto; /* right-align within group */
+    border-radius: 9999px;
+    background: rgba(10, 10, 10, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #cfc8bd;
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    cursor: pointer;
+    transition:
+        color 0.2s,
+        background 0.2s;
+}
+.lb-info-btn:hover,
+.lb-info-group:focus-within .lb-info-btn,
+.lb-info-group.lb-info-open .lb-info-btn {
+    color: #fff;
+    background: rgba(30, 30, 30, 0.75);
+}
+.lb-info-btn svg {
+    width: 1rem;
+    height: 1rem;
+}
+.lb-exif-panel {
+    position: absolute;
+    right: 0;
+    bottom: calc(2.25rem + 0.5rem); /* above the button */
+    margin: 0;
+    width: max-content;
+    min-width: 13rem;
+    max-width: min(22rem, calc(100vw - 2 * var(--lb-ui-safe)));
+    max-height: calc(100vh - 2 * var(--lb-ui-safe) - 3rem);
+    overflow: auto;
+    padding: 0.6rem 0.8rem;
+    font-size: 0.8rem;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.25rem 0.9rem;
+    background: rgba(10, 10, 10, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 0.5rem;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    /* Hidden by default; reveal via opacity/translate for a soft fade. */
+    opacity: 0;
+    transform: translateY(6px);
+    pointer-events: none;
+    transition:
+        opacity 0.18s ease,
+        transform 0.18s ease;
+}
+.lb-exif-row {
+    display: contents; /* the grid columns above drive layout */
+}
+.lb-exif-panel dt {
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #9a9388;
+    align-self: center;
+    white-space: nowrap;
+}
+.lb-exif-panel dd {
+    margin: 0;
+    font-size: 0.74rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: #f5f0e8;
+    text-align: right;
+    align-self: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+/* Reveal the EXIF panel on hover / keyboard focus / tap-toggle. */
+.lb-info-group:hover .lb-exif-panel,
+.lb-info-group:focus-within .lb-exif-panel,
+.lb-info-group.lb-info-open .lb-exif-panel {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+
+/* Close + fullscreen + prev/next controls — small and restrained. */
+.lb-x,
+.lb-fs,
+.lb-nav {
+    position: absolute;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    background: rgba(10, 10, 10, 0.4);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    transition:
+        background 0.2s,
+        transform 0.2s,
+        opacity 0.2s;
+}
+.lb-x:hover,
+.lb-fs:hover,
+.lb-nav:hover {
+    background: rgba(30, 30, 30, 0.75);
+}
+.lb-x,
+.lb-fs {
+    top: var(--lb-ui-safe);
+    width: 2.25rem;
+    height: 2.25rem;
+    font-size: 0.95rem;
+}
+.lb-x {
+    right: var(--lb-ui-safe);
+}
+/* Fullscreen sits just left of the close button (right edge + one button + gap). */
+.lb-fs {
+    right: calc(var(--lb-ui-safe) + 2.25rem + 0.4rem);
+}
+.lb-fs svg {
+    width: 1.05rem;
+    height: 1.05rem;
+}
+.lb-nav {
+    top: 50%;
+    transform: translateY(-50%);
+    width: 2.25rem;
+    height: 2.25rem;
+    font-size: 1.3rem;
+}
+.lb-nav:hover {
+    transform: translateY(-50%) scale(1.06);
+}
+.lb-prev {
+    left: max(0.35rem, calc(var(--lb-ui-safe) * 0.5));
+}
+.lb-next {
+    right: max(0.35rem, calc(var(--lb-ui-safe) * 0.5));
+}
+
+.lb:fullscreen .lb-stage,
+.lb:-webkit-full-screen .lb-stage {
+    --lb-img-safe: 0rem;
+    --lb-ui-safe: clamp(0.35rem, 1.2vw, 1rem);
+}
+.lb:fullscreen .lb-slide img.lb-image,
+.lb:-webkit-full-screen .lb-slide img.lb-image {
+    border-radius: 0;
+    box-shadow: none;
+}
+
+/* Quick fade when switching photos in place (prev/next). */
+.lb-fade {
+    animation: lb-fade 0.3s ease-out;
+}
+@keyframes lb-fade {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * View Transitions: in-page lightbox morph. While the named element
+ * (thumbnail <-> big image) moves between positions, keep both old/new
+ * snapshots fully opaque so we never see a doubled/ghosted image.
+ * ------------------------------------------------------------------ */
+::view-transition-old(lb-image),
+::view-transition-new(lb-image) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .lb-fade {
+        animation: none;
+    }
+    ::view-transition-old(lb-image),
+    ::view-transition-new(lb-image) {
+        animation: none;
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * LQIP blur-up
+ *
+ * `.lqip-img` starts at opacity:0 so the blurred placeholder
+ * background (`.lqip-wrap`) shows through; a tiny runtime script in
+ * BaseLayout adds `.loaded` the instant the <img> fires `load`,
+ * crossfading the crisp image in.
+ *
+ * Safety nets (image is NEVER hidden when it shouldn't be):
+ *   - `.no-js` (set on <html>, swapped to `.js` by a 1-line script)
+ *     -> JS disabled: real image fully visible, no blur layer logic.
+ *   - `prefers-reduced-motion` -> appears instantly (no fade).
+ * ------------------------------------------------------------------ */
+.lqip-img {
+    opacity: 0;
+    transition: opacity 0.5s ease-out;
+}
+.lqip-img.loaded {
+    opacity: 1;
+}
+
+/* JS disabled -> show the real image immediately. */
+html.no-js .lqip-img {
+    opacity: 1;
+    transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .lqip-img {
+        opacity: 1;
+        transition: none;
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * Streaming reveal (Grid view). Each masonry card fades + lifts in as
+ * it scrolls into view. Pure CSS scroll-driven animation: ZERO JS.
+ *
+ * Tuned for smoothness: opacity + a small translateY only (no scale —
+ * scale would compound with the hover zoom and fight the transform).
+ * Gated behind @supports so unsupported browsers render normally;
+ * prefers-reduced-motion disables it. (Timeline wall intentionally
+ * does NOT use this — gapless walls + lazy reflow feel smoother with
+ * only the LQIP blur-up as the entrance animation.)
+ * ------------------------------------------------------------------ */
+@supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+        .reveal {
+            animation: reveal-in linear both;
+            animation-timeline: view();
+            animation-range: entry 5% cover 18%;
+            will-change: opacity, transform;
+        }
+
+        @keyframes reveal-in {
+            from {
+                opacity: 0;
+                transform: translateY(0.9rem);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+    }
+}

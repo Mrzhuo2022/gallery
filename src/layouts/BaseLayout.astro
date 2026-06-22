@@ -1,0 +1,176 @@
+---
+import { ClientRouter } from 'astro:transitions';
+import '../styles/global.css';
+
+interface Preload {
+  href: string;
+  srcset: string;
+  sizes: string;
+  type?: string;
+}
+
+interface Props {
+  title: string;
+  description?: string;
+  preload?: Preload[];
+  /** Absolute (or root-relative) URL of the social preview image for OG/Twitter. */
+  image?: string;
+  /** Optional JSON-LD object(s) rendered as <script type="application/ld+json">. */
+  jsonLd?: Record<string, unknown> | Record<string, unknown>[];
+}
+
+const { title, description = '', preload = [], image, jsonLd } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site ?? Astro.url).href;
+// Resolve the social image to an absolute URL (OG/Twitter require absolute URLs).
+const imageUrl = image
+  ? new URL(image, Astro.site ?? Astro.url).href
+  : undefined;
+const jsonLdArray = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
+---
+
+<!doctype html>
+<html lang="en" class="font-sans no-js">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#fffaf0" />
+    <meta name="generator" content={Astro.generator} />
+
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    {imageUrl && <meta property="og:image" content={imageUrl} />}
+    <meta name="twitter:card" content={imageUrl ? 'summary_large_image' : 'summary'} />
+    {imageUrl && <meta name="twitter:image" content={imageUrl} />}
+
+    <!-- Preload above-the-fold (LCP) images with their responsive srcset -->
+    {
+      preload.map((p) => (
+        <link
+          rel="preload"
+          as="image"
+          type={p.type ?? 'image/webp'}
+          href={p.href}
+          imagesrcset={p.srcset}
+          imagesizes={p.sizes}
+        />
+      ))
+    }
+
+    <!-- Enables native View Transitions between pages (the lightbox zoom). -->
+    <ClientRouter />
+
+    <!-- Theme: resolve BEFORE paint to avoid a flash of the wrong theme.
+         Order of preference: saved choice > OS preference > light. Runs
+         synchronously in <head> so the very first paint is already correct.
+
+         ALSO keeps the theme across Astro SPA navigations: ClientRouter swaps
+         in a fresh <html> from the next page's static HTML, which does NOT
+         carry the runtime-applied data-theme — so without re-applying it the
+         page would silently revert to the default (light). astro:before-swap
+         fires right before the swap; we copy the live theme onto the incoming
+         document so it is already correct the instant the swap completes. -->
+    <script is:inline>
+      (function () {
+        var resolve = function () {
+          try {
+            return (
+              localStorage.getItem('theme') ||
+              (window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light')
+            );
+          } catch (e) {
+            return 'light';
+          }
+        };
+        // First (hard) load: set before paint.
+        document.documentElement.dataset.theme = resolve();
+        // SPA navigation: the incoming <html> lacks data-theme (it's static).
+        // Re-apply before the swap replaces the document.
+        document.addEventListener('astro:before-swap', function (ev) {
+          var live = document.documentElement.dataset.theme || resolve();
+          ev.newDocument.documentElement.dataset.theme = live;
+        });
+      })();
+    </script>
+
+    <!-- Flip <html> from `.no-js` to `.js` ASAP so the LQIP blur-up CSS only
+         hides the real image when JS is actually available. Runs before paint. -->
+    <script is:inline>
+      document.documentElement.classList.replace('no-js', 'js');
+    </script>
+  </head>
+  <body class="flex min-h-screen flex-col antialiased">
+    <slot />
+
+    <!--
+      LQIP blur-up (progressive enhancement, ~15 lines). Adds `.loaded` to a
+      `.lqip-img` the moment it is decoded so it crossfades over the blurred
+      placeholder background. No-op when JS is disabled (the real image is
+      still served & shown). Re-runs after every View Transition so images
+      arriving via client-side navigation are handled too.
+    -->
+    <script>
+      const markLoaded = (img) => {
+        if (img.complete && img.naturalWidth > 0) img.classList.add('loaded');
+      };
+      const wire = () => {
+        document.querySelectorAll('img.lqip-img:not(.loaded)').forEach((img) => {
+          markLoaded(img);
+          img.addEventListener('load', () => img.classList.add('loaded'));
+        });
+      };
+      wire();
+      document.addEventListener('astro:page-load', wire);
+    </script>
+
+    <!--
+      Theme toggle (progressive enhancement, ~15 lines). Bound to the header's
+      [data-theme-toggle] button; re-bound on every client-side navigation.
+      Persists the choice in localStorage so the anti-FOUC script in <head>
+      can restore it on the next load. Theme state lives on <html data-theme>
+      so it survives Astro SPA swaps without re-reading storage.
+    -->
+    <script>
+      const wireToggle = () => {
+        const btn = document.querySelector('[data-theme-toggle]');
+        if (!btn || btn.dataset.bound) return;
+        btn.dataset.bound = '1';
+        const sync = () => {
+          const dark = document.documentElement.dataset.theme === 'dark';
+          btn.setAttribute('aria-pressed', String(dark));
+          btn.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+        };
+        sync();
+        btn.addEventListener('click', () => {
+          const next =
+            document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+          document.documentElement.dataset.theme = next;
+          try {
+            localStorage.setItem('theme', next);
+          } catch (e) {
+            /* ignore storage errors (private mode, etc.) */
+          }
+          sync();
+        });
+      };
+      wireToggle();
+      document.addEventListener('astro:page-load', wireToggle);
+    </script>
+
+    {
+      jsonLdArray.map((obj) => (
+        <script type="application/ld+json" set:html={JSON.stringify(obj)} />
+      ))
+    }
+  </body>
+</html>

@@ -1,0 +1,10 @@
+# pnpm configuration.
+#
+# pnpm v10+ does NOT run install/postinstall scripts of dependencies by
+# default (security). `esbuild` and `sharp` ship prebuilt native binaries via
+# optional platform packages, so the build works without them, but listing
+# them here (a) silences the "Ignored build scripts" warning and (b) lets the
+# scripts run where a platform's prebuilt binary needs the postinstall hook.
+onlyBuiltDependencies:
+  - esbuild
+  - sharp

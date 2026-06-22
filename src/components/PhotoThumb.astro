@@ -1,0 +1,178 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import { Picture } from 'astro:assets';
+import type { PhotoExif } from '../lib/exif';
+import { seriesSlug } from '../lib/photos';
+import LQIPImage from './LQIPImage.astro';
+import Icon from './Icons.astro';
+
+/**
+ * Shared, reference-inspired photo thumbnail.
+ *
+ * Structure (stretched-link pattern to avoid nested <a>):
+ *   <article class="photo-thumb">         <- positioning context
+ *     <a href="/photo/...">               <- photo link (stretches over card)
+ *       <img /> + gradients + caption
+ *     </a>
+ *     <a href="/series/...">              <- series badge, sits ABOVE photo link
+ *       Series
+ *     </a>
+ *   </article>
+ *
+ * The photo <a> uses absolute inset-0 so it covers the whole tile; the series
+ * badge <a> has a higher z-index and comes AFTER it in the DOM, so it wins
+ * pointer events without needing `pointer-events-none` tricks on siblings.
+ *
+ * Design (after plog / HTML5 UP "Multiverse"): always-visible title with a
+ * legibility gradient, hover reveals description + EXIF chips, image scales up.
+ *
+ *   variant="wall" -> equal-size square tile for the timeline wall.
+ *   variant="card" -> rounded card with ring + shadow for grid/series views.
+ *   variant="bento" -> stitched masonry tile for the home mosaic. Sizing is
+ *                      owned by the layout CSS; the full image is scaled at
+ *                      its original aspect ratio without crop or stretch.
+ *
+ * Pure CSS hover (no JS). LQIPImage keeps transition:name -> View-Transition
+ * zoom to the lightbox still works.
+ */
+interface Props {
+  entry: CollectionEntry<'gallery'>;
+  exif?: PhotoExif | null;
+  eager?: boolean;
+  variant?: 'wall' | 'card' | 'bento';
+  location?: string | null;
+  sizes?: string;
+}
+
+const {
+  entry,
+  exif = null,
+  eager = false,
+  variant = 'card',
+  location = null,
+  sizes = '(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw',
+} = Astro.props;
+const { title, description, image, alt, series } = entry.data;
+const href = '#';
+const seriesHref = series ? `/series/${seriesSlug(series)}/` : null;
+
+const chips: { icon: 'aperture' | 'shutter' | 'iso' | 'focal'; value: string }[] = [];
+if (exif?.aperture) chips.push({ icon: 'aperture', value: exif.aperture });
+if (exif?.shutter) chips.push({ icon: 'shutter', value: exif.shutter });
+if (exif?.iso != null) chips.push({ icon: 'iso', value: `ISO ${exif.iso}` });
+if (exif?.focal) chips.push({ icon: 'focal', value: exif.focal });
+---
+
+<article
+  class:list={[
+    'photo-thumb group relative block overflow-hidden',
+    variant === 'card'
+      ? 'rounded-[var(--radius-card)] bg-surface-2 shadow-lg ring-1 ring-border transition duration-300 hover:shadow-2xl'
+      : variant === 'wall' || variant === 'bento'
+        ? 'h-full w-full'
+        : 'w-full',
+  ]}
+  style={variant === 'wall' ? 'margin: 0;' : undefined}
+>
+  <!-- Photo link (stretches over the whole tile). `data-lb-open` lets the
+       in-page lightbox intercept the click (JS). -->
+  <a
+    href={href}
+    data-lb-open={entry.id}
+    class="absolute inset-0 z-20 block focus:outline-none focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-white/70"
+    aria-label={alt ?? title}
+  ></a>
+
+  {variant === 'bento' ? (
+    // Bento tile in the home stitched masonry: the tile itself matches the
+    // photo ratio, then the full image is scaled into it without crop/stretch.
+    <Picture
+      src={image}
+      alt={alt ?? title}
+      widths={[320, 640, 960, 1280, 1600]}
+      sizes={sizes}
+      formats={['avif', 'webp']}
+      fallbackFormat="jpeg"
+      quality={80}
+      loading={eager ? 'eager' : 'lazy'}
+      decoding="async"
+      fetchpriority={eager ? 'high' : 'auto'}
+      class="pointer-events-none block h-full w-full object-contain transition-transform duration-[600ms] ease-out will-change-transform group-hover:scale-[1.05]"
+    />
+  ) : (
+    <LQIPImage
+      src={image}
+      alt={alt ?? title}
+      loading={eager ? 'eager' : 'lazy'}
+      fetchpriority={eager ? 'high' : 'auto'}
+      placeholder={!eager}
+      sizes={sizes}
+      fit={variant === 'wall' ? 'cover' : 'natural'}
+      class={[
+        'pointer-events-none transition-transform duration-[600ms] ease-out will-change-transform group-hover:scale-[1.05]',
+        (variant === 'bento' || variant === 'wall') && 'h-full w-full',
+      ].filter(Boolean).join(' ')}
+    />
+  )}
+
+  <!-- Persistent faint legibility gradient (always on for wall/card; for bento
+       it only appears on hover so the mosaic stays clean at rest). -->
+  <div
+    class:list={[
+      'thumb-shade pointer-events-none absolute inset-0',
+      variant === 'bento' && 'bento-shade',
+    ]}
+  ></div>
+
+  <!-- Deeper gradient revealed on hover -->
+  <div
+    class="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+    style="background:linear-gradient(to top, rgba(8,8,10,0.85) 0%, rgba(8,8,10,0.25) 38%, rgba(8,8,10,0) 62%);"
+  ></div>
+
+  <!-- Caption block (bottom) -->
+  <div
+    class:list={[
+      'pointer-events-none absolute inset-x-0 bottom-0 z-10',
+      variant === 'card' ? 'p-3.5' : 'p-3',
+      variant === 'bento' && 'bento-caption',
+    ]}
+  >
+    <h3 class="text-[13px] font-semibold leading-tight text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)] sm:text-sm">
+      {title}
+    </h3>
+
+    <!-- Hover-revealed detail: EXIF chips (description omitted to keep it photo-first) -->
+    <div class="grid grid-rows-[0fr] opacity-0 transition-all duration-300 ease-out group-hover:grid-rows-[1fr] group-hover:opacity-100">
+      <div class="overflow-hidden">
+        {
+          chips.length > 0 && (
+            <ul class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums text-neutral-200">
+              {chips.map((c) => (
+                <li class="inline-flex items-center gap-1">
+                  <Icon name={c.icon} />
+                  <span>{c.value}</span>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </div>
+    </div>
+  </div>
+
+  <!-- Series badge (top-left) — a REAL link that navigates to /series/[series]/.
+       Sits above the photo link (later in DOM + higher z) so its clicks win. -->
+  {
+    series && seriesHref && (
+      <a
+        href={seriesHref}
+        class="series-badge relative z-30 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.08em] text-white/90 ring-1 ring-white/15 backdrop-blur-sm transition hover:bg-black/75 hover:text-white"
+        style="position:absolute; left:0.625rem; top:0.625rem;"
+      >
+        <Icon name="series" />
+        {series}
+      </a>
+    )
+  }
+</article>

@@ -1,0 +1,6 @@
+# Replace https://example.com with the production domain before deploying
+# (must match `site` in astro.config.mjs).
+User-agent: *
+Allow: /
+
+Sitemap: https://example.com/sitemap-index.xml

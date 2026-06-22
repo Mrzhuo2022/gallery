@@ -1,0 +1,121 @@
+---
+import Icon from './Icons.astro';
+
+/**
+ * Minimal sticky header with nav + theme toggle. Active state is derived from
+ * the current path so it works under static output (no JS for nav). The theme
+ * toggle button ([data-theme-toggle]) is wired by BaseLayout's script.
+ */
+const raw = Astro.url.pathname.replace(/\/+$/, '');
+const path = raw === '' ? '/' : raw;
+const links = [
+  { href: '/timeline', label: 'Timeline', icon: 'timeline' as const },
+  { href: '/series', label: 'Series', icon: 'series' as const },
+];
+const isActive = (href: string) =>
+  href === '/' ? path === '/' : path === href || path.startsWith(href + '/');
+---
+
+<header
+  id="site-header"
+  class="sticky top-0 z-40 border-b border-border bg-canvas/80 backdrop-blur-md transition-transform duration-300"
+>
+  <div class="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3">
+    <a href="/" class="group inline-flex items-center gap-2 text-base font-semibold tracking-tight text-ink sm:text-lg">
+      <span class="text-accent transition-transform duration-300 group-hover:scale-110">
+        <Icon name="aperture" class="text-xl" />
+      </span>
+      <span>Gallery</span>
+    </a>
+
+    <nav class="flex items-center gap-1" aria-label="View">
+      {
+        links.map((l) => (
+          <a
+            href={l.href}
+            aria-current={isActive(l.href) ? 'page' : undefined}
+            class:list={[
+              'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium transition',
+              isActive(l.href)
+                ? 'bg-ink text-canvas'
+                : 'text-text-muted hover:bg-surface-2 hover:text-ink',
+            ]}
+          >
+            <Icon name={l.icon} />
+            <span class="hidden sm:inline">{l.label}</span>
+          </a>
+        ))
+      }
+
+      <!-- Theme toggle: shows the icon of the theme you'll switch TO.
+           Moon = currently light, tap for dark; Sun = currently dark, tap for light. -->
+      <button
+        type="button"
+        data-theme-toggle
+        aria-label="Toggle color theme"
+        class="theme-toggle ml-1 inline-flex h-9 w-9 items-center justify-center rounded-xl text-text-muted transition hover:bg-surface-2 hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        {/* Show moon when light (tap → dark); sun when dark (tap → light). */}
+        <span class="theme-icon theme-icon-moon"><Icon name="moon" class="text-lg" /></span>
+        <span class="theme-icon theme-icon-sun"><Icon name="sun" class="text-lg" /></span>
+      </button>
+    </nav>
+  </div>
+</header>
+
+<script>
+  /**
+   * Auto-hiding header: hides on scroll down, reveals on scroll up.
+   * Uses translate-y for performance (no layout reflow).
+   * Persists across Astro View Transitions.
+   */
+  let lastScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+  let ticking = false;
+  let header: HTMLElement | null = null;
+
+  function update() {
+    if (!header) return;
+    const scrollY = window.scrollY;
+
+    // 1. If at the very top (including iOS overscroll), always show.
+    if (scrollY <= 0) {
+      header.classList.remove('-translate-y-full');
+    }
+    // 2. If scrolling down and past a threshold (header height), hide.
+    else if (scrollY > lastScrollY && scrollY > 64) {
+      header.classList.add('-translate-y-full');
+    }
+    // 3. If scrolling up, show.
+    else if (scrollY < lastScrollY) {
+      header.classList.remove('-translate-y-full');
+    }
+
+    lastScrollY = scrollY;
+    ticking = false;
+  }
+
+  function onScroll() {
+    if (!ticking) {
+      requestAnimationFrame(update);
+      ticking = true;
+    }
+  }
+
+  function initHeader() {
+    header = document.getElementById('site-header');
+    if (!header) return;
+
+    // Reset state on navigation
+    header.classList.remove('-translate-y-full');
+    lastScrollY = window.scrollY;
+
+    // Only attach listener once
+    if (!(window as any)._headerInitialized) {
+      window.addEventListener('scroll', onScroll, { passive: true });
+      (window as any)._headerInitialized = true;
+    }
+  }
+
+  // Initialize on page load (covers both first load and SPA navigations)
+  document.addEventListener('astro:page-load', initHeader);
+</script>

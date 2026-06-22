@@ -1,0 +1,95 @@
+---
+import { Picture, getImage } from 'astro:assets';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { getPhotosWithExif } from '../../lib/photos';
+
+/**
+ * MINIMAL standalone fallback for a photo. Used when `/photo/[slug]` is loaded
+ * directly (deep link / share / SEO). The PRIMARY gallery experience opens an
+ * in-page lightbox instead (see src/components/Lightbox.astro), which never
+ * navigates here.
+ */
+export async function getStaticPaths() {
+  const items = await getPhotosWithExif();
+  return items.map((it) => ({
+    params: { slug: it.entry.id },
+    props: { entry: it.entry, exif: it.exif, dateLabel: it.dateLabel },
+  }));
+}
+
+const { entry, exif, dateLabel } = Astro.props;
+const { title, description, image, alt, location } = entry.data;
+
+const params: { label: string; value: string }[] = [];
+if (exif?.aperture) params.push({ label: 'Aperture', value: exif.aperture });
+if (exif?.shutter) params.push({ label: 'Shutter', value: exif.shutter });
+if (exif?.iso != null) params.push({ label: 'ISO', value: String(exif.iso) });
+if (exif?.focal) params.push({ label: 'Focal', value: exif.focal });
+if (exif?.camera) params.push({ label: 'Camera', value: exif.camera });
+if (exif?.lens) params.push({ label: 'Lens', value: exif.lens });
+if (dateLabel) params.push({ label: 'Captured', value: dateLabel });
+if (location) params.push({ label: 'Location', value: location });
+
+// A 1200px JPEG for social previews (OG/Twitter). Absolute URL required by OG.
+const socialImage = await getImage({
+  src: image,
+  width: 1200,
+  format: 'jpg',
+  quality: 80,
+});
+
+// ImageObject structured data -> eligible for image rich results.
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'ImageObject',
+  name: title,
+  description: description ?? title,
+  contentUrl: socialImage.src,
+  creditText: 'Gallery',
+  ...(alt ? { caption: alt } : {}),
+};
+---
+
+<BaseLayout
+  title={`${title} — Gallery`}
+  description={description ?? title}
+  image={socialImage.src}
+  jsonLd={jsonLd}
+>
+  <main class="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center px-4 py-12">
+    <Picture
+      src={image}
+      alt={alt ?? title}
+      widths={[800, 1280, 1600, 2000]}
+      sizes="100vw"
+      formats={['avif', 'webp']}
+      fallbackFormat="jpeg"
+      quality={82}
+      class="max-h-[78vh] max-w-full rounded-[var(--radius-card)] object-contain shadow-2xl ring-1 ring-border"
+    />
+
+    <h1 class="mt-5 text-center text-lg font-medium tracking-tight text-ink sm:text-xl">{title}</h1>
+
+    {
+      params.length > 0 && (
+        <dl class="mx-auto mt-5 flex max-w-2xl flex-wrap justify-center gap-x-7 gap-y-3 rounded-[var(--radius-card)] bg-surface-2 px-6 py-4 ring-1 ring-border">
+          {params.map((p) => (
+            <div class="min-w-[72px] text-center">
+              <dt class="text-[10px] font-semibold uppercase tracking-[0.12em] text-text-faint">
+                {p.label}
+              </dt>
+              <dd class="mt-0.5 text-sm font-medium tabular-nums text-ink">{p.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )
+    }
+
+    <a
+      href="/"
+      class="mt-8 inline-flex items-center gap-1.5 rounded-xl bg-ink px-4 py-2 text-sm font-semibold text-canvas transition hover:opacity-85"
+    >
+      ← Back to gallery
+    </a>
+  </main>
+</BaseLayout>

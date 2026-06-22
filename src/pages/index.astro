@@ -1,0 +1,38 @@
+---
+import { getPhotosWithExif } from '../lib/photos';
+import { buildAvifPreload } from '../lib/preload';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import BentoGrid from '../components/BentoGrid.astro';
+import Lightbox from '../components/Lightbox.astro';
+
+// Home = the Bento mosaic wall. All photos, newest-first, tiled by aspect
+// ratio into a seamless grid. The time-based browse view lives at /timeline;
+// the bordered card masonry was removed (Home + Timeline cover both needs).
+const photos = (await getPhotosWithExif()).sort((a, b) => {
+  const da = a.date ? Date.parse(a.date) : Number.MIN_SAFE_INTEGER;
+  const db = b.date ? Date.parse(b.date) : Number.MIN_SAFE_INTEGER;
+  return db - da;
+});
+
+// Preload only the single LCP image (the newest photo). Preloading 3 at once
+// competes with LCP for bandwidth and slows the largest contentful paint.
+const preload = photos[0] ? [await buildAvifPreload(photos[0].entry.data.image)] : [];
+---
+
+<BaseLayout
+  title="Gallery"
+  description="A minimalist, high-performance photography portfolio."
+  preload={preload}
+>
+  <SiteHeader />
+
+  <main class="pb-24">
+    <BentoGrid photos={photos} eagerCount={1} />
+  </main>
+
+  <Lightbox photos={photos} />
+
+  <SiteFooter />
+</BaseLayout>

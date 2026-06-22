@@ -1,0 +1,34 @@
+# build output
+dist/
+.output/
+
+# dependencies
+node_modules/
+
+# generated types & cache
+.astro/
+
+# local artifacts
+/tmp/
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# build output (also catches stray build artifacts)
+dist/
+.output/
+
+# environment
+.env
+.env.production
+.env.*.local
+
+# editor / os
+.DS_Store
+.vscode/
+.idea/
+Thumbs.db

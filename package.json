@@ -1,0 +1,29 @@
+{
+  "name": "photo-gallery",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.17.1",
+  "scripts": {
+    "dev": "astro dev",
+    "start": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro",
+    "add-photos": "node scripts/add-photos.mjs",
+    "resize-photos": "node scripts/resize-photos.mjs",
+    "sync-photos": "node scripts/sync-photos.mjs",
+    "sync": "node scripts/sync-photos.mjs && astro build"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.7.3",
+    "@fontsource-variable/inter": "^5.2.8",
+    "astro": "^6.4.0",
+    "exifreader": "^4.41.0",
+    "sharp": "^0.35.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.1",
+    "tailwindcss": "^4.3.1"
+  }
+}

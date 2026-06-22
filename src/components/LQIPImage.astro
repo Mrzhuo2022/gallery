@@ -1,0 +1,137 @@
+---
+import { Picture } from 'astro:assets';
+import type { ImageMetadata } from 'astro:assets';
+import sharp from 'sharp';
+
+/**
+ * <LQIPImage> — OptimizedImage + a build-time low-quality placeholder.
+ *
+ * A ~16px-wide LQIP is generated directly with sharp from the source file at
+ * build time, inlined as a blurred `background-image` on the wrapper, and the
+ * real <img> crossfades in once it fires `load`. Progressive enhancement only:
+ *
+ *   - JS off            -> real <img> is visible normally (opacity stays 1,
+ *                          see the `@media script... / no-js` guard below)
+ *   - real img cached   -> "complete" on insert, fades in immediately
+ *   - slow connection   -> blurred LQIP shows, then crisp image fades up
+ *
+ * The real <img> still carries srcset / sizes / width / height / loading /
+ * decoding / fetchpriority / transition:name — View Transitions snapshot the
+ * <img> element itself, so the crossfade wrapper does NOT interfere.
+ *
+ * NOTE: the `.lqip-img` CSS lives in `src/styles/global.css` (not a component
+ * `<style is:global>`) because global styles in a component used inside a loop
+ * can be dropped from the head during static builds.
+ */
+interface Props {
+  src: ImageMetadata;
+  alt: string;
+  widths?: number[];
+  sizes?: string;
+  class?: string;
+  loading?: 'lazy' | 'eager';
+  fetchpriority?: 'high' | 'low' | 'auto';
+  transitionName?: string;
+  fit?: 'natural' | 'cover' | 'contain';
+  /** Disable LQIP for a single image (e.g. an already-eager LCP hero). */
+  placeholder?: boolean;
+}
+
+const {
+  src,
+  alt,
+  widths = [400, 800, 1200],
+  sizes = '(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw',
+  class: className = '',
+  loading = 'lazy',
+  fetchpriority = 'auto',
+  transitionName,
+  fit = 'natural',
+  placeholder = true,
+} = Astro.props;
+
+// Build the tiny placeholder. At build time, a local ImageMetadata's `src`
+// is a URL path like `/_astro/photo-4.HASH.jpg` (the copied/hashed source).
+// We resolve it against the project root and let sharp downscale it, then
+// inline as base64 -> ZERO extra requests, ~200 bytes each.
+let lqipDataUri = '';
+if (placeholder) {
+  try {
+    const { promises: fsp } = await import('node:fs');
+    const path = await import('node:path');
+    // `src.src` may be a root-relative URL path ('/_astro/x.jpg'), an absolute
+    // file:// URL (dev), or a bare path. Handle all three.
+    let absPath;
+    if (/^file:/i.test(src.src)) {
+      const { fileURLToPath } = await import('node:url');
+      absPath = fileURLToPath(src.src);
+    } else if (/^[a-z]:/i.test(src.src) || /^\\/.test(src.src)) {
+      // Windows absolute (C:\ or \\server) — already a real path.
+      absPath = src.src;
+    } else {
+      // root-relative (starts with '/') -> the hashed source Astro copied into
+      // dist/_astro/. Try dist first, then the project root.
+      const root = process.cwd();
+      const rel = src.src.replace(/^\//, '');
+      const underDist = path.join(root, 'dist', rel);
+      const underRoot = path.join(root, rel);
+      absPath = (await fsp.stat(underDist).then(() => true).catch(() => false))
+        ? underDist
+        : underRoot;
+    }
+    const buf = await sharp(absPath)
+      .resize(16, null, { withoutEnlargement: true })
+      .webp({ quality: 25 })
+      .toBuffer();
+    lqipDataUri = `data:image/webp;base64,${buf.toString('base64')}`;
+  } catch {
+    // Dev / unusual setups: fall back to no placeholder (non-fatal — the real
+    // image still renders; we just skip the blur layer).
+    lqipDataUri = '';
+  }
+}
+
+const showLqip = Boolean(lqipDataUri);
+const aspect = src.width && src.height ? `${src.width} / ${src.height}` : undefined;
+
+const imageFitClass =
+  fit === 'cover'
+    ? 'h-full w-full object-cover'
+    : fit === 'contain'
+      ? 'h-full w-full object-contain'
+      : 'h-auto w-full';
+---
+
+<div
+  class:list={[
+    'relative overflow-hidden bg-surface-2',
+    showLqip && 'lqip-wrap',
+    className,
+  ]}
+  data-lqip={showLqip ? '' : undefined}
+  style={{
+    'aspect-ratio': fit === 'natural' ? aspect : undefined,
+    'background-image': showLqip ? `url('${lqipDataUri}')` : undefined,
+    'background-size': showLqip ? 'cover' : undefined,
+    'background-position': showLqip ? 'center' : undefined,
+  }}
+>
+  <Picture
+    src={src}
+    alt={alt}
+    widths={widths}
+    sizes={sizes}
+    formats={['avif', 'webp']}
+    fallbackFormat="jpeg"
+    quality={80}
+    loading={loading}
+    decoding="async"
+    fetchpriority={fetchpriority}
+    transition:name={transitionName}
+    class:list={[
+      'block',
+      imageFitClass,
+      showLqip && 'lqip-img',
+    ]}
+  />
+</div>

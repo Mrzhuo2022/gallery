@@ -1,0 +1,76 @@
+---
+import { getPhotosWithExif, groupBySeries, seriesSlug, type PhotoWithExif } from '../../lib/photos';
+import { buildAvifPreload } from '../../lib/preload';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import SiteHeader from '../../components/SiteHeader.astro';
+import SiteFooter from '../../components/SiteFooter.astro';
+import PhotoThumb from '../../components/PhotoThumb.astro';
+import Lightbox from '../../components/Lightbox.astro';
+import Icon from '../../components/Icons.astro';
+
+export async function getStaticPaths() {
+  const photos = await getPhotosWithExif();
+  const series = groupBySeries(photos);
+  return series.map((s) => ({
+    params: { series: seriesSlug(s.series) },
+    props: { seriesName: s.series, photos: s.photos },
+  }));
+}
+
+interface Props {
+  seriesName: string;
+  photos: PhotoWithExif[];
+}
+
+const { seriesName, photos } = Astro.props;
+// Preload only the single LCP image (the newest photo in this series).
+const preload = photos[0] ? [await buildAvifPreload(photos[0].entry.data.image)] : [];
+---
+
+<BaseLayout
+  title={`${seriesName} — Gallery`}
+  description={`Photos in the ${seriesName} series.`}
+  preload={preload}
+>
+  <SiteHeader />
+
+  <main class="mx-auto max-w-7xl pb-20 pt-8 sm:pt-12">
+    <div class="px-4 pb-6">
+      <p class="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-accent">
+        <Icon name="series" />
+        Series
+      </p>
+      <h1
+        class="mt-2 text-4xl font-medium tracking-tight text-ink sm:text-6xl"
+        transition:name={`series-${seriesSlug(seriesName)}`}
+      >
+        {seriesName}
+      </h1>
+      <p class="mt-1 text-xs tabular-nums text-text-faint">
+        {photos.length} {photos.length > 1 ? 'photos' : 'photo'}
+      </p>
+    </div>
+
+    <!-- Polished card masonry: 2 cols (mobile) / 3 (tablet) / 4 (desktop) -->
+    <div class="px-4">
+      <div class="columns-2 gap-4 sm:columns-3 lg:columns-4">
+        {
+          photos.map((p, i) => (
+            <article class="reveal mb-4 break-inside-avoid">
+              <PhotoThumb
+                entry={p.entry}
+                exif={p.exif}
+                location={p.entry.data.location ?? null}
+                eager={i < 1}
+                variant="card"
+              />
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </main>
+
+  <Lightbox photos={photos} />
+  <SiteFooter />
+</BaseLayout>
